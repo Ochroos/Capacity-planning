@@ -444,6 +444,27 @@
   .bchk{right:-9px;top:-9px;width:28px;height:28px;font-size:13px}
   .drow2,.chip2,.pcard,.hday,.wcol,.mcell,.sbtn,.dchip,.qchips button,.daynav button,.iconbtn,.btool button,.bzoom button{color:var(--ink)}
   .chip2{font-family:inherit}
+
+  /* ---------- arrows, tray groups, reminders ---------- */
+  .blinks{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
+  .bcard.sel{outline:3px solid #8E7CF0;outline-offset:2px}
+  .board.connecting{box-shadow:inset 0 0 0 3px #8E7CF0}
+  .bhint{position:absolute;left:8px;right:56px;top:8px;z-index:6;background:#2B2A4C;color:#fff;border-radius:12px;padding:8px 10px;font-size:12px;display:flex;gap:8px;align-items:center;justify-content:space-between}
+  .bhint button{background:rgba(255,255,255,.2);border:none;color:#fff;border-radius:8px;padding:5px 9px;font-weight:700;font-size:11.5px}
+  .btool button.on{background:#E4DFFB}
+  .tgroup-wrap{margin-top:4px}
+  .tgroup{display:flex;align-items:center;gap:8px;width:100%;background:none;border:none;padding:9px 2px;font-weight:700;font-size:12.5px;color:var(--ink);text-align:left;border-bottom:1px solid var(--line)}
+  .tgroup .cnt{margin-left:auto;font-weight:600;color:var(--ink-soft);font-size:11.5px}
+  .tchips{padding:6px 0 2px}
+  .remind-banner{position:sticky;top:0;z-index:12;background:#FFF4E0;border:1.5px solid #F2C77B;border-radius:16px;padding:10px 12px;margin-bottom:12px;box-shadow:0 4px 14px rgba(43,42,76,.14)}
+  .rem-head{font-weight:800;font-size:13px;margin-bottom:4px}
+  .rem-row .rb b{display:block;font-size:14px}
+  .rem-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+  .snz{border:1.5px solid var(--line-strong);background:#fff;color:var(--ink);border-radius:99px;padding:9px 13px;font-weight:700;font-size:12.5px;min-height:40px}
+  .snz.pri{background:var(--ink);color:#fff;border-color:var(--ink)}
+  .rem-row{padding:6px 0}
+  label.inl{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:var(--ink)}
+  @media (max-width: 800px){ .remind-banner{top:66px} }
 </style>
 </head>
 <body>
@@ -557,7 +578,7 @@
   const NEUTRAL = '#7A8279';
 
   function defaultState(){
-    return { capacityTemplate:[[],[],[],[],[],[],[]], defaultCapacity:[], offDays:[], categories:[], projects:[], tasks:[], plan:{} };
+    return { capacityTemplate:[[],[],[],[],[],[],[]], defaultCapacity:[], offDays:[], categories:[], projects:[], tasks:[], plan:{}, reminders:{dismissed:{},snoozed:{},notified:{}} };
   }
   function migrateState(s){
     if(!s || typeof s!=='object') s={};
@@ -570,6 +591,8 @@
     if(!Array.isArray(s.tasks)) s.tasks=[];
     if(!Array.isArray(s.projects)) s.projects=[];
     if(!s.plan || typeof s.plan!=='object' || Array.isArray(s.plan)) s.plan={};
+    if(!s.reminders || typeof s.reminders!=='object') s.reminders={};
+    ['dismissed','snoozed','notified'].forEach(k=>{ if(!s.reminders[k] || typeof s.reminders[k]!=='object') s.reminders[k]={}; });
     s.tasks.forEach(t=>{
       if(t.repeat && !t.completions) t.completions={};
       if(typeof t.energy!=='number') t.energy=2;
@@ -591,6 +614,9 @@
       if(!Array.isArray(p.board.cards)) p.board.cards=[];
       p.board.cards=p.board.cards.filter(c=>c && typeof c==='object' && c.id && ['image','link','note','task'].indexOf(c.type)>=0);
       if(!p.board.view || typeof p.board.view.z!=='number') p.board.view={x:20,y:20,z:1};
+      if(!Array.isArray(p.board.links)) p.board.links=[];
+      const ids=new Set(p.board.cards.map(c=>c.id));
+      p.board.links=p.board.links.filter(l=>l && l.id && ids.has(l.from) && ids.has(l.to));
     });
     return s;
   }
@@ -700,7 +726,7 @@
     saveChain = saveChain.then(async ()=>{
       try{
         const parts = {
-          settings:{ capacityTemplate:state.capacityTemplate, defaultCapacity:state.defaultCapacity, offDays:state.offDays, categories:state.categories },
+          settings:{ capacityTemplate:state.capacityTemplate, defaultCapacity:state.defaultCapacity, offDays:state.offDays, categories:state.categories, reminders:state.reminders },
           tasks:state.tasks, projects:state.projects, plan:state.plan
         };
         for(const name of Object.keys(parts)){
@@ -790,7 +816,7 @@
       for(const m of await Store.listHistory()){ history[m]=(await Store.readJSON('history/'+m+'.json')) || []; }
       const payload=Object.assign({ app:'capacity', version:3, exportedAt:new Date().toISOString() },
         { capacityTemplate:state.capacityTemplate, defaultCapacity:state.defaultCapacity, offDays:state.offDays, categories:state.categories,
-          projects:state.projects, tasks:state.tasks, plan:state.plan, history, boardImages:await collectBoardImages() });
+          projects:state.projects, tasks:state.tasks, plan:state.plan, reminders:state.reminders, history, boardImages:await collectBoardImages() });
       const blob=new Blob([JSON.stringify(payload)], {type:'application/json'});
       const url=URL.createObjectURL(blob);
       const a=document.createElement('a'); a.href=url; a.download=`capacity-backup-${todayISO()}.json`;
@@ -804,7 +830,7 @@
     let parsed; try{ parsed=JSON.parse(text); }catch(e){ alert('That file could not be read as a valid backup.'); return; }
     if(!parsed || typeof parsed!=='object' || (!parsed.tasks && !parsed.projects && !parsed.capacityTemplate)){ alert('That file does not look like a Capacity backup.'); return; }
     const st=migrateState({ capacityTemplate:parsed.capacityTemplate, defaultCapacity:parsed.defaultCapacity, offDays:parsed.offDays, categories:parsed.categories,
-      tasks:parsed.tasks, projects:parsed.projects, plan:parsed.plan });
+      tasks:parsed.tasks, projects:parsed.projects, plan:parsed.plan, reminders:parsed.reminders });
     if(!confirm('Import this backup? This will replace all current data.')) return;
     await Store.clearHistory();
     const hist=(parsed.history && typeof parsed.history==='object') ? parsed.history : {};
@@ -1059,7 +1085,7 @@
     section:'today', planDate:todayISO(), anim:null, sheet:null,
     weekMode:'week', weekAnchor:todayISO(), monthCount:3,
     historyMode:'week', historyAnchor:todayISO(), historyDay:null, histLoading:false,
-    projectId:null, projTab:'board', showLater:false, settingsTab:'capacity', showOverdue:false,
+    projectId:null, projTab:'board', showLater:false, trayOpen:{}, connect:null, sheetAt:0, dueIds:null, settingsTab:'capacity', showOverdue:false,
     dismissBackup:false, persisted:null, splitVals:null
   };
   function findTask(id){ return state.tasks.find(t=>t.id===id)||null; }
@@ -1137,13 +1163,13 @@
   }
 
   // Items that still need a day: open tasks with a deadline soon (or none), repeat occurrences, overdue repeats collapsed.
-  function unplannedItems(upTo){
+  function unplannedItems(upTo,occUpTo){
     const today=todayISO(), planned=plannedKeysFuture(), out=[], later=[], overdueRep={};
     const plannedGroups=new Set(); planned.forEach(k=>{ const it=resolveKey(k); if(it && it.task.groupId) plannedGroups.add(it.task.groupId); });
     state.tasks.forEach(t=>{
       if(t.repeat){
         const od=getOverdueOccurrences(t,today); if(od.length) overdueRep[t.id]=od;
-        getOccurrences(t,today,upTo).forEach(d=>{
+        getOccurrences(t,today,occUpTo||today).forEach(d=>{   // a repeated task appears from its own day, not before
           const c=t.completions[d]; if(c && c.done) return;
           const k=itemKey(t,d); if(!planned.has(k)) out.push({k:k,task:t,occ:d,deadline:d});
         });
@@ -1157,7 +1183,82 @@
     out.sort(by); later.sort(by);
     return { items:out, later:later, overdueRep:overdueRep };
   }
-    function overdueGroupCount(){
+    /* ---------------- Reminders (with snooze 5 / 15 / 30 min) ---------------- */
+  function localTs(date,time){ const p=date.split('-'), q=(time||'09:00').split(':'); return new Date(+p[0],+p[1]-1,+p[2],+q[0],+q[1]).getTime(); }
+  function reminderInstances(){
+    const out=[], today=todayISO(), from=toISO(addDays(today,-2)), to=toISO(addDays(today,1));
+    state.tasks.forEach(t=>{
+      if(!t.remind || !t.remind.time) return;
+      if(t.repeat){
+        getOccurrences(t,from,to).forEach(d=>{ const c=t.completions[d]; if(c && c.done) return; out.push({id:'r:'+t.id+'|'+d, k:itemKey(t,d), task:t, ts:localTs(d,t.remind.time)}); });
+      } else if(!t.done){
+        const d=t.remind.date||t.deadline; if(!d) return;
+        out.push({id:'t:'+t.id+'|'+d, k:itemKey(t), task:t, ts:localTs(d,t.remind.time)});
+      }
+    });
+    return out;
+  }
+  function dueReminders(now){
+    const R=state.reminders;
+    return reminderInstances().filter(r=>r.ts<=now && r.ts>now-36*3600e3 && !R.dismissed[r.id] && !(R.snoozed[r.id] && R.snoozed[r.id]>now)).sort((a,b)=>a.ts-b.ts);
+  }
+  function fmtClock(ts){ const d=new Date(ts); return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'); }
+  async function closeNotification(id){
+    try{ if('serviceWorker' in navigator){ const reg=await navigator.serviceWorker.ready; (await reg.getNotifications({tag:id})).forEach(n=>n.close()); } }catch(e){}
+  }
+  function snoozeInst(id,min){
+    state.reminders.snoozed[id]=Date.now()+min*60000; delete state.reminders.notified[id]; delete state.reminders.dismissed[id];
+    scheduleSave(); closeNotification(id); ui.dueIds=null; checkReminders(); toast(`Snoozed for ${min} min`);
+  }
+  function dismissInst(id){ state.reminders.dismissed[id]=true; scheduleSave(); closeNotification(id); ui.dueIds=null; checkReminders(); }
+  function purgeReminderEntries(taskId){
+    ['dismissed','snoozed','notified'].forEach(m=>{ Object.keys(state.reminders[m]).forEach(k=>{ if(k.split('|')[0].split(':')[1]===taskId) delete state.reminders[m][k]; }); });
+  }
+  function pruneReminders(){
+    const cut=toISO(addDays(todayISO(),-5));
+    ['dismissed','snoozed','notified'].forEach(m=>{ Object.keys(state.reminders[m]).forEach(k=>{ const d=k.split('|')[1]||''; if(d && d<cut) delete state.reminders[m][k]; }); });
+  }
+  async function notifyReminder(r){
+    if(!('Notification' in window) || Notification.permission!=='granted' || !('serviceWorker' in navigator)) return;
+    try{
+      const reg=await navigator.serviceWorker.ready, max=Math.min(3,Notification.maxActions||2);
+      const actions=[5,15,30].slice(0,max).map(m=>({action:'snooze'+m, title:'Snooze '+m+' min'}));
+      await reg.showNotification(itemTitle(r.task), { body:'Reminder · '+fmtDuration(r.task.timeEstimate), tag:r.id, renotify:true, requireInteraction:true, actions:actions, data:{inst:r.id}, icon:'icon-192.png', badge:'icon-192.png' });
+    }catch(e){ console.warn('Notification failed',e); }
+  }
+  function checkReminders(){
+    if(!state) return;
+    const now=Date.now(), due=dueReminders(now), ids=due.map(r=>r.id).join(',');
+    due.forEach(r=>{ if(!state.reminders.notified[r.id]){ state.reminders.notified[r.id]=now; scheduleSave(); notifyReminder(r); } });
+    if(ids===ui.dueIds) return;
+    const a=document.activeElement, typing=a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName);
+    if(ui.sheet || typing || dnd.state!=='idle' || bd.mode) return;      // try again at the next tick
+    ui.dueIds=ids; render();
+  }
+  function reminderRowHTML(r){
+    return `<div class="rem-row"><div class="rb"><b>${esc(itemTitle(r.task))}</b><div class="m">Due ${fmtClock(r.ts)} · ${fmtDuration(r.task.timeEstimate)}</div></div>
+      <div class="rem-actions"><span class="m" style="align-self:center;">Snooze</span><button type="button" class="snz" data-action="snooze" data-inst="${esc(r.id)}" data-min="5">5 min</button><button type="button" class="snz" data-action="snooze" data-inst="${esc(r.id)}" data-min="15">15 min</button><button type="button" class="snz" data-action="snooze" data-inst="${esc(r.id)}" data-min="30">30 min</button>
+      <button type="button" class="snz pri" data-action="open-item" data-k="${r.k}">Open</button><button type="button" class="snz" data-action="dismiss-reminder" data-inst="${esc(r.id)}" aria-label="Dismiss">✕</button></div></div>`;
+  }
+  function remindBannerHTML(){
+    const due=dueReminders(Date.now()); if(!due.length) return '';
+    return `<div class="remind-banner"><div class="rem-head">⏰ Reminder${due.length>1?`s · ${due.length}`:''}</div>${reminderRowHTML(due[0])}${due.length>1?`<button type="button" class="linkbtn" data-action="more-reminders">+ ${due.length-1} more</button>`:''}</div>`;
+  }
+  function remindersSheetHTML(){
+    const due=dueReminders(Date.now());
+    return sheetWrap(`<h3>Reminders</h3>${due.map(reminderRowHTML).join('')||'<p class="muted">Nothing due right now.</p>'}<button type="button" class="sbtn" data-action="close-sheet">Close</button>`);
+  }
+  function renderAlerts(){
+    const perm=('Notification' in window)?Notification.permission:'unsupported';
+    const status=perm==='granted'?'Notifications are allowed.':perm==='denied'?'Notifications are blocked. Allow them in Chrome’s site settings for this app.':perm==='unsupported'?'This browser does not support notifications.':'Notifications are not allowed yet.';
+    const up=reminderInstances().filter(r=>r.ts>Date.now()-86400e3).sort((a,b)=>a.ts-b.ts).slice(0,12);
+    return `<div class="section-head"><h1>Reminders</h1><p>Add a reminder to any task when you create or edit it. Snooze it for 5, 15 or 30 minutes when it goes off.</p></div>
+      <div class="card"><h3 style="margin-bottom:6px;">Phone notifications</h3><p class="muted" style="margin:0 0 8px;">${status}</p>
+        <div class="data-actions">${perm==='default'?`<button type="button" class="btn" data-action="enable-notify">Allow notifications</button>`:''}${perm==='granted'?`<button type="button" class="btn-ghost" data-action="test-notify">Send a test notification</button>`:''}</div></div>
+      <div class="card"><h3 style="margin-bottom:6px;">How reminders work</h3><p class="muted" style="margin:0;">Android only lets a web app show alerts while it is open or was used a moment ago. A reminder that goes off while the app is closed is waiting for you at the top of the app the moment you open it, with the Snooze buttons. The alert itself shows two or three snooze buttons depending on your phone; tap the alert to see all of them. Alarms that ring while the app is fully closed would need a real Android app (APK).</p></div>
+      <div class="card"><h3 style="margin-bottom:6px;">Coming up</h3>${up.map(r=>`<div class="row2" style="--c:${itemColor(r.task)}"><div class="rb"><b>${esc(itemTitle(r.task))}</b><div class="m">${new Date(r.ts).toLocaleDateString(undefined,{weekday:'short',day:'numeric',month:'short'})} · ${fmtClock(r.ts)}</div></div><button type="button" class="btn-ghost btn-sm" data-action="edit-task" data-task="${r.task.id}">Edit</button></div>`).join('')||'<p class="muted small" style="margin:0;">No reminders set yet.</p>'}</div>`;
+  }
+  function overdueGroupCount(){
     const today=todayISO(); let n=0;
     state.tasks.forEach(t=>{ if(t.repeat){ if(getOverdueOccurrences(t,today).length) n++; } else if(!t.done && t.deadline && t.deadline<today) n++; });
     return n;
@@ -1189,7 +1290,7 @@
   }
   function deleteTask(id){
     state.tasks=state.tasks.filter(t=>t.id!==id); purgeTaskFromPlan(id);
-    state.projects.forEach(p=>{ p.board.cards=p.board.cards.filter(c=>c.taskId!==id); });
+    state.projects.forEach(p=>{ p.board.cards=p.board.cards.filter(c=>c.taskId!==id); const ids=new Set(p.board.cards.map(c=>c.id)); p.board.links=(p.board.links||[]).filter(l=>ids.has(l.from)&&ids.has(l.to)); });
   }
 
   /* ---------------- Small view helpers ---------------- */
@@ -1217,17 +1318,30 @@
         <div class="m">${done ? fmtDuration(a||0)+' spent' : fmtDuration(t.timeEstimate)}${lab?` · ${dotHTML(col)}${esc(lab)}`:''}${it.occ?' · repeats':''}${extra?' · '+extra:''}</div></div></div>`;
   }
   function chipHTML(x){
-    const t=x.task, col=itemColor(t), late=x.deadline<todayISO();
-    const due = x.deadline && x.deadline<'9999' ? (late?'overdue':'due '+weekdayShort(x.deadline)) : '';
+    const t=x.task, col=itemColor(t), today=todayISO(), late=x.deadline<today;
+    const far=x.deadline>toISO(addDays(today,6));
+    const due = x.deadline && x.deadline<'9999' ? (late?'overdue':'due '+(far?fmtShort(x.deadline):weekdayShort(x.deadline))) : '';
     return `<button type="button" class="chip2" style="--c:${col}" data-action="open-item" data-k="${x.k}" data-drag="${x.k}">${esc(itemTitle(t))} · ${fmtDuration(t.timeEstimate)}${due?` <span class="${late?'late':''}">${due}</span>`:''}</button>`;
   }
-  function overdueChipsHTML(overdueRep){
-    return Object.keys(overdueRep).map(id=>{
-      const t=findTask(id); if(!t) return '';
-      return `<button type="button" class="chip2 od" style="--c:${itemColor(t)}" data-action="open-overdue" data-task="${id}">${esc(t.title)} · ${overdueRep[id].length} overdue</button>`;
+  function overdueChip(id,list){
+    const t=findTask(id); if(!t) return '';
+    return `<button type="button" class="chip2 od" style="--c:${itemColor(t)}" data-action="open-overdue" data-task="${id}">${esc(t.title)} · ${list.length} overdue</button>`;
+  }
+  function overdueChipsHTML(overdueRep){ return Object.keys(overdueRep).map(id=>overdueChip(id,overdueRep[id])).join(''); }
+  // "Not planned yet": collapsible groups per category, tasks without a category on top, empty groups hidden
+  function trayGroupsHTML(un){
+    const groups={};
+    const gk=t=>(t.categoryId && findCategory(t.categoryId))?t.categoryId:'_';
+    const add=(t,html)=>{ const k=gk(t); (groups[k]=groups[k]||{n:0,html:''}); groups[k].n++; groups[k].html+=html; };
+    un.items.concat(un.later).forEach(x=>add(x.task,chipHTML(x)));
+    Object.keys(un.overdueRep).forEach(id=>{ const t=findTask(id); if(t) add(t,overdueChip(id,un.overdueRep[id])); });
+    const order=['_'].concat(state.categories.map(c=>c.id));
+    return order.filter(k=>groups[k]&&groups[k].n>0).map(k=>{
+      const c=k==='_'?null:findCategory(k), g=groups[k], open=(k in ui.trayOpen)?ui.trayOpen[k]:g.n<=4;
+      return `<div class="tgroup-wrap"><button type="button" class="tgroup" data-action="toggle-group" data-group="${k}" aria-expanded="${open}">${dotHTML(c?c.color:NEUTRAL)}<span>${c?esc(c.name):'No category'}</span><span class="cnt">${g.n} ${open?'▾':'▸'}</span></button>${open?`<div class="tchips">${g.html}</div>`:''}</div>`;
     }).join('');
   }
-  function fabHTML(project){ return `<button type="button" class="fab2" data-action="new-task" ${project?`data-project="${project}"`:''} aria-label="Add task">+</button>`; }
+    function fabHTML(project){ return `<button type="button" class="fab2" data-action="new-task" ${project?`data-project="${project}"`:''} aria-label="Add task">+</button>`; }
 
   /* ---------------- Page: Plan (hour rows, 1b) ---------------- */
   /* one square per hour of capacity, coloured by what is planned in it */
@@ -1272,13 +1386,12 @@
     const d=ui.planDate, L=dayLayout(d);
     const mon=toISO(startOfWeek(d)), days=[...Array(7)].map((_,i)=>toISO(addDays(mon,i)));
     let wp=0, wc=0; days.forEach(x=>{ const l=dayLayout(x); wp+=l.planned; wc+=l.cap; });
-    const upTo=toISO(addDays(d,7)), un=unplannedItems(upTo);
+    const upTo=toISO(addDays(d,7)), un=unplannedItems(upTo, d>todayISO()?d:todayISO());
     const blocksHTML = L.blocks.length
       ? L.blocks.map(B=>`<div class="blk" data-b="${B.i}"><div class="gh2"><span>Block ${B.i+1} · E${B.b.energy} F${B.b.concentration}</span><span>${fmtDuration(B.capMin/60)}${B.used?` · ${fmtDuration(B.used/60)} planned`:''}</span></div>${blockRowsHTML(B)}</div>`).join('')
       : `<div class="empty-state" style="padding:18px;">No capacity on this day.<br><button type="button" class="btn btn-sm" data-action="goto-settings" style="margin-top:8px;">Set capacity</button></div>`;
     const orph = L.orphan.length ? `<div class="gh2"><span>Planned without capacity</span><span>${fmtDuration(L.orphan.reduce((s,x)=>s+x.min,0)/60)}</span></div>${L.orphan.map(s=>rowLine(s.it)).join('')}` : '';
-    const trayChips = un.items.map(chipHTML).join('') + overdueChipsHTML(un.overdueRep);
-    const later = un.later.length ? `<button type="button" class="foldbtn later" data-action="toggle-later">${ui.showLater?'▾':'▸'} Later · ${un.later.length}</button>${ui.showLater?`<div>${un.later.map(chipHTML).join('')}</div>`:''}` : '';
+    const trayChips = trayGroupsHTML(un), later = '';
     return `
     <div class="planhead"><div class="s2">Week of ${fmtShort(mon)} · ${fmtDuration(wp/60)} planned of ${fmtDuration(wc/60)}</div>${weekSquaresHTML(days)}</div>
     <div data-swipe="day" class="dayview${ui.anim?' anim-'+ui.anim:''}">
@@ -1358,7 +1471,7 @@
       const planned=[]; days.forEach(d=>planFor(d).forEach(e=>{ const it=resolveKey(e.k); if(it) planned.push({cat:it.task.categoryId, min:itemMinutes(it)}); }));
       const loading=ensureHistoryMonths(mon,sun);
       const doneItems=flattenHistory(mon,sun).map(h=>({cat:h.categoryId, min:Math.round((h.actual||0)*60)}));
-      const un=unplannedItems(sun).items.filter(x=>x.deadline>=mon && x.deadline<=sun);
+      const un=unplannedItems(sun, todayISO()).items.filter(x=>!x.occ && x.deadline>=mon && x.deadline<=sun);
       body=`<div class="s2" style="margin:6px 0 10px;">Week of ${fmtShort(mon)} · planned ${fmtDuration(tp/60)} · done ${fmtDuration(td/60)} · capacity ${fmtDuration(tc/60)}</div>
         <div class="donuts">${donutHTML('Done this week',catSlices(doneItems))}${donutHTML('Planned this week',catSlices(planned))}</div>
         <div class="s2" style="margin:2px 0 10px;">Shares per category. A week runs from Monday 4:00 am to the next Monday 4:00 am.${loading?' Loading older history…':''}</div>
@@ -1469,7 +1582,7 @@
     try{ const x=new URL(u); return (x.protocol==='http:'||x.protocol==='https:') ? x.href : ''; }catch(e){ return ''; }
   }
   const STICKY=['#F6E9B8','#FAD4D4','#D4EAF7','#D9F2D6','#E7DDF7'];
-  function boardCardHTML(c,p){
+  function boardCardHTML0(c,p){
     const st=`left:${c.x}px;top:${c.y}px;width:${c.w||150}px`;
     if(c.type==='image'){ const u=imgUrls[c.id];
       return `<div class="bcard img" data-card="${c.id}" style="${st}"><img alt="" draggable="false" ${u?`src="${u}"`:''} style="aspect-ratio:${c.iw||4}/${c.ih||3}">${c.text?`<div class="cap">${esc(c.text)}</div>`:''}</div>`; }
@@ -1479,11 +1592,41 @@
     const pd=plannedDateOf(itemKey(t)), status=t.done?'finished':(pd?'planned '+dayTitle(pd):'not planned');
     return `<div class="bcard task" data-card="${c.id}" style="${st};--c:${p.color}"><b>${esc(itemTitle(t))}</b><small>${fmtDuration(t.timeEstimate)}</small> <span class="pill${t.done?' g':''}">${status}</span></div>`;
   }
+  function boardCardHTML(c,p){
+    let h=boardCardHTML0(c,p);
+    if(ui.connect && ui.connect.from===c.id) h=h.replace('class="bcard ','class="bcard sel ');
+    return h;
+  }
+  function cardLabel(c){
+    if(!c) return '?';
+    if(c.type==='note') return (c.text||'Note').slice(0,28);
+    if(c.type==='link') return c.title||hostOf(c.url)||'Link';
+    if(c.type==='image') return c.text||'Picture';
+    const t=findTask(c.taskId); return t?itemTitle(t):'Task';
+  }
+  function edgePoint(a,b){
+    const cx=a.x+a.w/2, cy=a.y+a.h/2, tx=b.x+b.w/2, ty=b.y+b.h/2, dx=tx-cx, dy=ty-cy;
+    if(!dx && !dy) return {x:cx,y:cy};
+    const sx=dx?(a.w/2+5)/Math.abs(dx):1e9, sy=dy?(a.h/2+5)/Math.abs(dy):1e9, k=Math.min(sx,sy);
+    return {x:cx+dx*k, y:cy+dy*k};
+  }
+  function drawLinks(p){
+    const svg=document.getElementById('blinks'); if(!svg||!p) return;
+    const rect=id=>{ const c=p.board.cards.find(x=>x.id===id); if(!c) return null; const el=document.querySelector(`[data-card="${id}"]`); return {x:c.x,y:c.y,w:c.w||150,h:el?el.offsetHeight:80}; };
+    let h='<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#7C7A9C"/></marker></defs>';
+    (p.board.links||[]).forEach(l=>{
+      const a=rect(l.from), b=rect(l.to); if(!a||!b) return;
+      const pa=edgePoint(a,b), pb=edgePoint(b,a), d=`M${pa.x.toFixed(1)} ${pa.y.toFixed(1)}L${pb.x.toFixed(1)} ${pb.y.toFixed(1)}`;
+      h+=`<path d="${d}" stroke="#7C7A9C" stroke-width="2.5" fill="none" marker-end="url(#arr)"/><path d="${d}" data-link="${l.id}" stroke="transparent" stroke-width="24" fill="none" style="pointer-events:stroke"/>`;
+    });
+    svg.innerHTML=h;
+  }
   function boardHTML(p){
-    return `<div class="board" id="board" data-project="${p.id}"><div class="binner" id="binner">${p.board.cards.map(c=>boardCardHTML(c,p)).join('')}</div>
+    return `<div class="board${ui.connect?' connecting':''}" id="board" data-project="${p.id}"><div class="binner" id="binner"><svg id="blinks" class="blinks" width="1" height="1"></svg>${p.board.cards.map(c=>boardCardHTML(c,p)).join('')}</div>
+      ${ui.connect?`<div class="bhint">${ui.connect.from?'Now tap the card it relates to':'Tap the first card, then the card it relates to'}<button type="button" data-action="board-connect">Cancel</button></div>`:''}
       ${p.board.cards.length?'':'<div class="bempty">Add pictures, links, notes and tasks.<br>Drag cards anywhere, drag the background to move around, pinch to zoom.</div>'}
       <div class="bzoom"><button type="button" data-action="zoom-in" aria-label="Zoom in">+</button><button type="button" data-action="zoom-out" aria-label="Zoom out">−</button><button type="button" data-action="zoom-fit" aria-label="Show everything">⤢</button></div>
-      <div class="btool"><button type="button" data-action="board-image" aria-label="Add image">🖼<span>Image</span></button><button type="button" data-action="board-link" aria-label="Add link">🔗<span>Link</span></button><button type="button" data-action="board-note" aria-label="Add note">🗒<span>Note</span></button><button type="button" data-action="board-task" aria-label="Add task">☑<span>Task</span></button></div></div>
+      <div class="btool"><button type="button" data-action="board-image" aria-label="Add image">🖼<span>Image</span></button><button type="button" data-action="board-link" aria-label="Add link">🔗<span>Link</span></button><button type="button" data-action="board-note" aria-label="Add note">🗒<span>Note</span></button><button type="button" data-action="board-task" aria-label="Add task">☑<span>Task</span></button><button type="button" data-action="board-connect" aria-label="Draw an arrow between cards" class="${ui.connect?'on':''}">↗<span>Arrow</span></button></div></div>
       <input type="file" id="board-image-input" accept="image/*" multiple style="display:none;">`;
   }
   function boardEl(){ return document.getElementById('board'); }
@@ -1497,11 +1640,11 @@
     for(const c of p.board.cards){
       if(c.type!=='image') continue;
       if(!imgUrls[c.id]){ const b=await Store.readBlob('board/'+c.id+'.jpg'); if(b) imgUrls[c.id]=URL.createObjectURL(b); }
-      const el=document.querySelector(`[data-card="${c.id}"] img`); if(el && imgUrls[c.id] && !el.getAttribute('src')) el.src=imgUrls[c.id];
+      const el=document.querySelector(`[data-card="${c.id}"] img`); if(el && imgUrls[c.id] && !el.getAttribute('src')){ el.onload=()=>drawLinks(p); el.src=imgUrls[c.id]; }
     }
   }
   function boardAfterRender(){
-    if(ui.section==='projects' && ui.projectId && ui.projTab==='board'){ const p=findProject(ui.projectId); if(p){ applyView(); loadBoardImages(p); } }
+    if(ui.section==='projects' && ui.projectId && ui.projTab==='board'){ const p=findProject(ui.projectId); if(p){ const ids=new Set(p.board.cards.map(c=>c.id)); p.board.links=(p.board.links||[]).filter(l=>ids.has(l.from)&&ids.has(l.to)); applyView(); drawLinks(p); loadBoardImages(p); } }
   }
   function cardRect(c){
     const el=document.querySelector(`[data-card="${c.id}"]`), w=c.w||150;
@@ -1560,8 +1703,23 @@
     v.z=z; v.x=(W-(x1-x0)*z)/2-x0*z; v.y=(H-(y1-y0)*z)/2-y0*z; applyView(); scheduleSave();
   }
   function tapCard(p,c){
+    if(ui.connect){
+      if(!ui.connect.from){ ui.connect.from=c.id; render(); return; }
+      if(ui.connect.from===c.id){ ui.connect.from=null; render(); return; }
+      const from=ui.connect.from, dup=(p.board.links||[]).some(l=>(l.from===from&&l.to===c.id)||(l.from===c.id&&l.to===from));
+      if(!dup){ p.board.links.push({id:uid(), from:from, to:c.id}); scheduleSave(); toast('Arrow added'); } else toast('Those are already connected');
+      ui.connect=null; render(); return;
+    }
     if(c.type==='task'){ const t=findTask(c.taskId); if(t) openSheet({type:'item', k:itemKey(t)}); return; }
     openSheet({type:'card', project:p.id, id:c.id});
+  }
+  function arrowSheetHTML(){
+    const p=findProject(ui.sheet.project); if(!p) return '';
+    const l=(p.board.links||[]).find(x=>x.id===ui.sheet.id); if(!l) return '';
+    const a=p.board.cards.find(c=>c.id===l.from), b=p.board.cards.find(c=>c.id===l.to);
+    return sheetWrap(`<h3>Arrow</h3><div class="m" style="margin-bottom:6px;">“${esc(cardLabel(a))}” → “${esc(cardLabel(b))}”</div>
+      <button type="button" class="sbtn" data-action="arrow-reverse" data-link="${l.id}">Reverse direction ⇄</button>
+      <button type="button" class="sbtn danger" data-action="arrow-remove" data-link="${l.id}">Remove arrow</button>`);
   }
   function stickyHTML(cur){
     return `<div class="swatches">${STICKY.map(c=>`<label style="--c:${c}"><input type="radio" name="ncolor" value="${c}" ${c===cur?'checked':''}><span></span></label>`).join('')}</div>`;
@@ -1576,7 +1734,8 @@
     if(type==='image'){ const u=c&&imgUrls[c.id]; fields=`${u?`<img src="${u}" alt="" style="width:100%;max-height:44vh;object-fit:contain;border-radius:10px;margin-bottom:8px;background:#F4F1FA;">`:''}<div class="form-field"><label>Caption (optional)</label><input type="text" name="text" value="${c?esc(c.text||''):''}"></div>`; }
     const titles={note:'Note',link:'Link',image:'Picture'};
     return sheetWrap(`${extra}<form id="card-form" class="sheet-form" data-project="${p.id}" data-type="${type}"><input type="hidden" name="cardKey" value="${c?c.id:''}"><h3>${c?'Edit':'New'} ${titles[type]||''}</h3>${fields}
-      <div class="form-actions"><button type="submit" class="btn">Save</button><button type="button" class="btn-ghost" data-action="close-sheet">Cancel</button>${c?`<button type="button" class="btn-danger" data-action="delete-card" data-card="${c.id}">Remove</button>`:''}</div></form>`);
+      <div class="form-actions"><button type="submit" class="btn">Save</button><button type="button" class="btn-ghost" data-action="close-sheet">Cancel</button>${c?`<button type="button" class="btn-danger" data-action="delete-card" data-card="${c.id}">Remove</button>`:''}</div>
+      ${c?`<button type="button" class="sbtn" data-action="card-arrow" data-card="${c.id}" style="margin-top:12px;">↗ Draw an arrow from this card…</button>`:''}</form>`);
   }
   function boardTaskSheetHTML(){
     const p=findProject(ui.sheet.project); if(!p) return '';
@@ -1589,10 +1748,11 @@
 
   /* ---------------- Page: Settings ---------------- */
   function renderSettings(){
-    const tabs=[['capacity','Capacity'],['categories','Categories'],['repeats','Repeats'],['data','Data']];
+    const tabs=[['capacity','Capacity'],['categories','Categories'],['repeats','Repeats'],['alerts','Alerts'],['data','Data']];
     let body='';
     if(ui.settingsTab==='capacity') body=renderCapacity();
     else if(ui.settingsTab==='data') body=renderData();
+    else if(ui.settingsTab==='alerts') body=renderAlerts();
     else if(ui.settingsTab==='categories'){
       body=`<div class="section-head"><h1>Categories</h1><p>A category gives its tasks a colour. Tasks inside a project use the project’s colour instead.</p></div>
         ${state.categories.map(c=>`<div class="row2" style="--c:${c.color}"><div class="rb">${dotHTML(c.color)}<b>${esc(c.name)}</b></div><button type="button" class="btn-ghost btn-sm" data-action="edit-cat" data-cat="${c.id}">Edit</button></div>`).join('') || '<p class="muted">No categories yet.</p>'}
@@ -1638,13 +1798,16 @@
         <div class="form-field field-interval"><label>Every how many</label><input type="number" name="interval" min="1" step="1" value="${iv}"></div>
         <div class="form-field field-weekdays"><label>Which day(s)</label><div class="weekday-check">${[1,2,3,4,5,6,0].map(w=>`<label><input type="checkbox" name="weekdays" value="${w}" ${wds.includes(w)?'checked':''}> ${WEEKDAY_SHORT[w]}</label>`).join('')}</div></div>
       </div>
+      <div class="form-field"><label class="inl"><input type="checkbox" name="remindOn" ${t&&t.remind?'checked':''}> Remind me</label>
+        <div class="field-remind"><div class="form-grid"><div class="form-field field-rdate"><label>On</label><input type="date" name="remindDate" value="${t&&t.remind&&t.remind.date?t.remind.date:(t&&t.deadline?t.deadline:todayISO())}"></div>
+          <div class="form-field"><label>At</label><input type="time" name="remindTime" value="${t&&t.remind?t.remind.time:'09:00'}"></div></div></div></div>
       <div class="form-actions"><button type="submit" class="btn">${t?'Save':'Add task'}</button><button type="button" class="btn-ghost" data-action="close-sheet">Cancel</button></div></form>`;
   }
   function itemSheetHTML(){
     const it=resolveKey(ui.sheet.k); if(!it) return '';
     const t=it.task, done=itemDone(it), pd=plannedDateOf(it.k), lab=labelOf(t);
     return sheetWrap(`<h3>${esc(itemTitle(t))}</h3>
-      <div class="m" style="margin-bottom:10px;">${fmtDuration(t.timeEstimate)} · E${t.energy} F${t.concentration}${lab?` · ${dotHTML(itemColor(t))}${esc(lab)}`:''}${t.deadline&&!t.repeat?` · due ${fmtShort(t.deadline)}`:''}${pd?` · planned ${dayTitle(pd)}`:''}</div>
+      <div class="m" style="margin-bottom:10px;">${t.remind?'⏰ '+t.remind.time+' · ':''}${fmtDuration(t.timeEstimate)} · E${t.energy} F${t.concentration}${lab?` · ${dotHTML(itemColor(t))}${esc(lab)}`:''}${t.deadline&&!t.repeat?` · due ${fmtShort(t.deadline)}`:''}${pd?` · planned ${dayTitle(pd)}`:''}</div>
       ${done ? `<button type="button" class="sbtn" data-action="undo-item" data-k="${it.k}">Mark as not done</button>` : `
         <button type="button" class="sbtn pri" data-action="open-done" data-k="${it.k}">Done for today…</button>
         <button type="button" class="sbtn" data-action="open-place" data-k="${it.k}">${pd?'Move to another day or block…':'Plan it…'}</button>
@@ -1719,12 +1882,14 @@
       case 'cat': return catSheetHTML();
       case 'overdue': return overdueSheetHTML();
       case 'card': return cardSheetHTML();
+      case 'arrow': return arrowSheetHTML();
+      case 'reminders': return remindersSheetHTML();
       case 'boardtask': return boardTaskSheetHTML();
     }
     return '';
   }
-  function openSheet(s){ ui.sheet=s; try{ history.pushState({sheet:1,section:ui.section},''); }catch(e){} render(); }
-  function swapSheet(s){ ui.sheet=s; render(); }
+  function openSheet(s){ ui.sheet=s; ui.sheetAt=Date.now(); try{ history.pushState({sheet:1,section:ui.section},''); }catch(e){} render(); }
+  function swapSheet(s){ ui.sheet=s; ui.sheetAt=Date.now(); render(); }
   function closeSheet(){
     ui.sheet=null; ui.splitVals=null;
     if(history.state && history.state.sheet){ try{ history.back(); return; }catch(e){} }
@@ -1740,6 +1905,8 @@
       const rt=form.querySelector('select[name=repeatType]').value;
       form.querySelector('.field-interval').style.display=(kind==='repeat'&&(rt==='days'||rt==='months'))?'':'none';
       form.querySelector('.field-weekdays').style.display=(kind==='repeat'&&rt==='weekday')?'':'none';
+      form.querySelector('.field-remind').style.display=form.querySelector('input[name=remindOn]').checked?'':'none';
+      form.querySelector('.field-rdate').style.display=kind==='once'?'':'none';
     }
     form.addEventListener('change',update); update();
   }
@@ -1785,7 +1952,7 @@
       <aside class="sidenav"><div class="brand">${LOGO}<span>Capacity</span></div>
         <nav>${navBtn('plan','Plan')}${navBtn('today','Today',oc||null)}${navBtn('week','Week')}${navBtn('projects','Projects')}${navBtn('history','History')}</nav>
         <div class="sidenav-footer"><button type="button" data-action="nav" data-section="settings">Settings</button></div></aside>
-      <main class="main${ui.section==='projects' && ui.projectId && ui.projTab==='board' ? ' wide' : ''}">${renderSection()}</main>${sheetHTML()}`;
+      <main class="main${ui.section==='projects' && ui.projectId && ui.projTab==='board' ? ' wide' : ''}">${remindBannerHTML()}${renderSection()}</main>${sheetHTML()}`;
     ui.anim=null;
     attachSheetBehaviours();
     boardAfterRender();
@@ -1808,7 +1975,7 @@
   function readDur(form,base){ return hmToHours(form.elements[base+'Hours'].value, form.elements[base+'Minutes'].value); }
 
   document.addEventListener('click', function(e){
-    if(Date.now()-dndSuppress<500) return;
+    if(Date.now()-dndSuppress<350) return;
     const btn=e.target.closest('[data-action]'); if(!btn) return;
     const a=btn.dataset.action, d=btn.dataset;
     switch(a){
@@ -1820,6 +1987,12 @@
       case 'day-next': shiftDay(1); return;
       case 'toggle-overdue': ui.showOverdue=!ui.showOverdue; render(); return;
       case 'toggle-later': ui.showLater=!ui.showLater; render(); return;
+      case 'snooze': snoozeInst(d.inst, parseInt(d.min,10)); return;
+      case 'dismiss-reminder': dismissInst(d.inst); return;
+      case 'more-reminders': openSheet({type:'reminders'}); return;
+      case 'enable-notify': { if('Notification' in window){ Notification.requestPermission().then(()=>render()); } return; }
+      case 'test-notify': { notifyReminder({id:'test|'+Date.now(), task:{title:'Test reminder', timeEstimate:0.25}}); toast('Test sent'); return; }
+      case 'toggle-group': { const k=d.group, cur=btn.getAttribute('aria-expanded')==='true'; ui.trayOpen[k]=!cur; render(); return; }
       case 'new-task': openSheet({type:'task', id:null, project:d.project||null}); return;
       case 'edit-task': swapOrOpen({type:'task', id:d.task, project:null}); return;
       case 'open-item': swapOrOpen({type:'item', k:d.k}); return;
@@ -1832,7 +2005,7 @@
       case 'open-split': ui.splitVals=null; swapSheet({type:'split', k:d.k}); return;
       case 'split-add': { const f=document.getElementById('split-form'); const vals=[]; let i=0; while(f.elements['p'+i+'Hours']){ vals.push(Math.round(readDur(f,'p'+i)*60)); i++; } vals.push(15); ui.splitVals=vals; render(); return; }
       case 'spent-quick': { const f=document.getElementById('done-form'); const m=parseInt(d.min,10); f.elements.spentHours.value=Math.floor(m/60); f.elements.spentMinutes.value=m%60; f.dispatchEvent(new Event('input')); return; }
-      case 'close-sheet': closeSheet(); return;
+      case 'close-sheet': if(btn.classList.contains('scrim') && Date.now()-ui.sheetAt<450) return; closeSheet(); return;
       case 'delete-task': if(confirm('Delete this task?')){ deleteTask(d.task); finishSheet(); } return;
       case 'open-overdue': swapOrOpen({type:'overdue', taskId:d.task}); return;
       case 'skip-overdue': { const t=findTask(d.task); if(t){ getOverdueOccurrences(t,todayISO()).forEach(x=>{ t.completions[x]={done:true,skipped:true,actualTime:0,completedAt:todayISO()}; }); } finishSheet(); return; }
@@ -1845,13 +2018,17 @@
       case 'new-cat': openSheet({type:'cat', id:null}); return;
       case 'edit-cat': openSheet({type:'cat', id:d.cat}); return;
       case 'delete-cat': if(confirm('Delete this category?')){ state.tasks.forEach(t=>{ if(t.categoryId===d.cat) t.categoryId=null; }); state.categories=state.categories.filter(c=>c.id!==d.cat); finishSheet(); } return;
+      case 'board-connect': ui.connect=ui.connect?null:{from:null}; render(); return;
+      case 'card-arrow': { ui.connect={from:d.card}; ui.sheet=null; if(history.state && history.state.sheet){ try{ history.back(); }catch(e){} } render(); return; }
+      case 'arrow-remove': { const p=findProject(ui.sheet.project); if(p) p.board.links=p.board.links.filter(l=>l.id!==d.link); finishSheet(); return; }
+      case 'arrow-reverse': { const p=findProject(ui.sheet.project), l=p&&p.board.links.find(x=>x.id===d.link); if(l){ const t=l.from; l.from=l.to; l.to=t; } finishSheet(); return; }
       case 'board-image': document.getElementById('board-image-input').click(); return;
       case 'board-link': openSheet({type:'card', project:ui.projectId, id:null, newType:'link'}); return;
       case 'board-note': openSheet({type:'card', project:ui.projectId, id:null, newType:'note'}); return;
       case 'board-task': openSheet({type:'boardtask', project:ui.projectId}); return;
       case 'board-new-task': swapSheet({type:'task', id:null, project:ui.sheet.project, board:true}); return;
       case 'board-add-task': { const p=findProject(ui.sheet.project); if(p){ addBoardCard(p,{type:'task', taskId:d.task, w:160}); } finishSheet(); return; }
-      case 'delete-card': { const p=findProject(ui.projectId); if(p){ const c=p.board.cards.find(x=>x.id===d.card); if(c && c.type==='image'){ Store.removeFile('board/'+c.id+'.jpg'); delete imgUrls[c.id]; } p.board.cards=p.board.cards.filter(x=>x.id!==d.card); } finishSheet(); return; }
+      case 'delete-card': { const p=findProject(ui.projectId); if(p){ const c=p.board.cards.find(x=>x.id===d.card); if(c && c.type==='image'){ Store.removeFile('board/'+c.id+'.jpg'); delete imgUrls[c.id]; } p.board.cards=p.board.cards.filter(x=>x.id!==d.card); p.board.links=(p.board.links||[]).filter(l=>l.from!==d.card&&l.to!==d.card); } finishSheet(); return; }
       case 'zoom-in': { const p=boardProject(), b=boardEl(); if(p) zoomAt(p,{x:b.clientWidth/2,y:b.clientHeight/2},1.25); return; }
       case 'zoom-out': { const p=boardProject(), b=boardEl(); if(p) zoomAt(p,{x:b.clientWidth/2,y:b.clientHeight/2},0.8); return; }
       case 'zoom-fit': { const p=boardProject(); if(p) fitBoard(p); return; }
@@ -1912,6 +2089,8 @@
         if(rt==='weekday'){ const wd=fd.getAll('weekdays').map(Number); t.repeat.weekdays=wd.length?wd:[new Date().getDay()]; }
         t.startDate=fd.get('startDate')||todayISO(); t.completions=(ex&&ex.completions)||{}; delete t.deadline; delete t.done;
       }
+      t.remind = fd.get('remindOn') ? { time:fd.get('remindTime')||'09:00', date:kind==='once'?(fd.get('remindDate')||t.deadline||todayISO()):null } : null;
+      purgeReminderEntries(id);
       const i=state.tasks.findIndex(x=>x.id===id); if(i>=0) state.tasks[i]=t; else state.tasks.push(t);
       if(!ex && ui.sheet && ui.sheet.board && t.projectId && findProject(t.projectId)) addBoardCard(findProject(t.projectId),{type:'task', taskId:t.id, w:160});
       finishSheet(); return;
@@ -2045,8 +2224,9 @@
     }
     if(bd.ptrs.size>2) return;
     bd.moved=false; bd.sx=e.clientX; bd.sy=e.clientY; bd.t0=Date.now();
-    const cardEl=e.target.closest('.bcard');
+    const cardEl=e.target.closest('.bcard'), linkEl=e.target.closest('[data-link]');
     if(cardEl){ bd.mode='drag'; bd.el=cardEl; bd.card=p.board.cards.find(c=>c.id===cardEl.dataset.card); bd.ox=bd.card.x; bd.oy=bd.card.y; }
+    else if(linkEl){ bd.mode='linktap'; bd.linkId=linkEl.dataset.link; bd.vx=v.x; bd.vy=v.y; }
     else { bd.mode='pan'; bd.vx=v.x; bd.vy=v.y; }
     e.preventDefault();
   });
@@ -2061,11 +2241,12 @@
       const wx=(bd.mid0.x-bd.v0.x)/bd.z0, wy=(bd.mid0.y-bd.v0.y)/bd.z0;
       v.z=z; v.x=mid.x-wx*z; v.y=mid.y-wy*z; applyView(); return;
     }
-    const dx=e.clientX-bd.sx, dy=e.clientY-bd.sy; if(Math.hypot(dx,dy)>6) bd.moved=true;
+    const dx=e.clientX-bd.sx, dy=e.clientY-bd.sy; if(Math.hypot(dx,dy)>(e.pointerType==='mouse'?6:12)) bd.moved=true;
     if(bd.mode==='drag' && bd.moved){
       bd.card.x=Math.round(bd.ox+dx/v.z); bd.card.y=Math.round(bd.oy+dy/v.z);
       bd.el.style.left=bd.card.x+'px'; bd.el.style.top=bd.card.y+'px'; bd.el.classList.add('drag');
-    } else if(bd.mode==='pan' && bd.moved){ v.x=bd.vx+dx; v.y=bd.vy+dy; applyView(); }
+      drawLinks(p);
+    } else if((bd.mode==='pan' || bd.mode==='linktap') && bd.moved){ bd.mode='pan'; v.x=bd.vx+dx; v.y=bd.vy+dy; applyView(); }
   });
   function endPointer(e){
     if(!bd.ptrs.has(e.pointerId)) return;
@@ -2074,9 +2255,10 @@
     const mode=bd.mode; bd.mode=null; if(!p) return;
     if(mode==='drag'){
       bd.el.classList.remove('drag');
-      if(!bd.moved && Date.now()-bd.t0<700){ tapCard(p,bd.card); }
+      if(!bd.moved && Date.now()-bd.t0<1200){ dndSuppress=Date.now(); tapCard(p,bd.card); }
       else { const i=p.board.cards.indexOf(bd.card); if(i>=0){ p.board.cards.push(p.board.cards.splice(i,1)[0]); } if(bd.el.parentNode) bd.el.parentNode.appendChild(bd.el); scheduleSave(); }
-    } else if(mode==='pan' && bd.moved){ scheduleSave(); }
+    } else if(mode==='linktap' && !bd.moved){ dndSuppress=Date.now(); openSheet({type:'arrow', project:p.id, id:bd.linkId}); }
+    else if(mode==='pan' && bd.moved){ scheduleSave(); }
   }
   document.addEventListener('pointerup', endPointer);
   document.addEventListener('pointercancel', endPointer);
@@ -2093,7 +2275,7 @@
     tx=e.touches[0].clientX; ty=e.touches[0].clientY;
   }, {passive:true});
   document.addEventListener('touchend', function(e){
-    if(tx===null || dnd.state==='active' || Date.now()-dndSuppress<500){ tx=null; return; }
+    if(tx===null || dnd.state==='active' || Date.now()-dndSuppress<350){ tx=null; return; }
     const t=e.changedTouches[0], dx=t.clientX-tx, dy=t.clientY-ty; tx=null;
     if(Math.abs(dx)>70 && Math.abs(dx)>Math.abs(dy)*1.6) shiftDay(dx<0?1:-1);
   }, {passive:true});
@@ -2108,20 +2290,22 @@
     let loaded=null;
     if(settings||tasks||projects||plan){
       loaded={ capacityTemplate:settings&&settings.capacityTemplate, defaultCapacity:settings&&settings.defaultCapacity, offDays:settings&&settings.offDays,
-        categories:settings&&settings.categories, tasks:tasks, projects:projects, plan:plan };
+        categories:settings&&settings.categories, reminders:settings&&settings.reminders, tasks:tasks, projects:projects, plan:plan };
     } else if(Store.mode==='kv'){
       try{ const r=await window.storage.get('planner-state',false); if(r&&r.value) loaded=JSON.parse(r.value); }catch(e){}
     }
     state=migrateState(loaded||defaultState());
     lastSaved={}; if(loaded) saveNow();            // rewrites older data in the new layout once
     try{ await archiveOld(); }catch(e){ console.warn('Archive skipped',e); }
+    pruneReminders();
+    try{ const q=new URLSearchParams(location.search); if(q.get('snooze') && q.get('inst')) snoozeInst(q.get('inst'), Math.max(1,parseInt(q.get('snooze'),10)||5)); }catch(e){}
     document.getElementById('loading-screen').style.display='none';
     document.getElementById('app').style.display='flex';
     try{ history.replaceState({section:ui.section},''); }catch(e){}
     render();
     document.addEventListener('visibilitychange', function(){
       if(document.hidden){ flushSave(); }
-      else if(todayISO()!==lastRenderDate && !ui.sheet){ archiveOld().catch(()=>{}).then(()=>render()); }
+      else { checkReminders(); if(todayISO()!==lastRenderDate && !ui.sheet){ archiveOld().catch(()=>{}).then(()=>render()); } }
     });
     window.addEventListener('pagehide', flushSave);
     window.addEventListener('popstate', function(e){
@@ -2129,7 +2313,12 @@
       if(st && st.section && !st.sheet) ui.section=st.section;
       render();
     });
-    if('serviceWorker' in navigator && location.protocol.indexOf('http')===0){ navigator.serviceWorker.register('sw.js').catch(()=>{}); }
+    if('serviceWorker' in navigator && location.protocol.indexOf('http')===0){
+      navigator.serviceWorker.register('sw.js').catch(()=>{});
+      navigator.serviceWorker.addEventListener('message', function(e){ const m=e.data||{}; if(m.type==='snooze') snoozeInst(m.inst, m.minutes); else if(m.type==='open'){ ui.dueIds=null; checkReminders(); } });
+    }
+    try{ history.replaceState({section:ui.section},'',location.pathname); }catch(e){}
+    setInterval(checkReminders, 15000); window.addEventListener('focus', checkReminders); checkReminders();
   }
   init();
 

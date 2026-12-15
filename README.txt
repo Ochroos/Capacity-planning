@@ -1,7 +1,10 @@
 CAPACITY — Android app (installable web app)
 
 NEW IN THIS VERSION
-  Style B colours throughout; drag and drop planning (touch and hold a task, then drag);
+  Arrows between related cards on the whiteboard; notes can be edited with a finger;
+  "Not planned yet" grouped per category; repeated tasks appear on their own day;
+  reminders with Snooze 5 / 15 / 30 minutes (Settings > Alerts to allow notifications).
+  Earlier:   Style B colours throughout; drag and drop planning (touch and hold a task, then drag);
   Today with bubbles; Week with two category diagrams; bigger project whiteboard;
   a day (and a week) now starts at 4:00 am.
 
